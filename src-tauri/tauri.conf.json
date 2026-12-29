@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "RecNow",
-        "width": 440,
-        "height": 620,
+        "width": 760,
+        "height": 440,
         "resizable": false,
         "maximizable": false,
         "center": true,

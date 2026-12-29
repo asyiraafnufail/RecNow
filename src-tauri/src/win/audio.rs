@@ -429,7 +429,7 @@ fn capture_thread_main(
             break;
         }
 
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(8));
     }
 
     meter.set(0.0, 0.0);

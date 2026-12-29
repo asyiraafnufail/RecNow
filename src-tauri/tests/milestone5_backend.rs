@@ -1,7 +1,8 @@
 #[test]
 fn milestone5_config_and_state_machine() {
     use recnow_lib::config::{
-        container_enum, effective_output_dir, generate_output_file, preset_enum, AppConfig,
+        container_enum, effective_output_dir, generate_output_file, preset_enum,
+        resolve_video_params, AppConfig,
     };
     use recnow_lib::logging::{init_logging, log_file_path};
     use recnow_lib::state::{AppState, RecorderPhase};
@@ -54,7 +55,21 @@ fn milestone5_config_and_state_machine() {
     let snap_json = serde_json::to_string(&snap).expect("snapshot serialize failed");
     assert!(snap_json.contains("\"finished\""));
 
-    // 4) Logging setup creates recnow.log
+    // 4) Custom resolution / FPS / bitrate resolution
+    let custom_cfg = AppConfig {
+        preset: "custom".to_string(),
+        custom_quality: recnow_lib::config::CustomQualityConfig {
+            width: 1600,
+            height: 900,
+            fps: 48,
+            bitrate_mbps: 12,
+        },
+        ..Default::default()
+    };
+    let (cw, ch, cfps, cbr) = resolve_video_params(&custom_cfg, 2560, 1600);
+    assert_eq!((cw, ch, cfps, cbr), (1440, 900, 48, 12_000_000));
+
+    // 5) Logging setup creates recnow.log
     init_logging();
     let log_path = log_file_path();
     assert!(log_path.exists(), "Expected recnow.log at {:?}", log_path);

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::logging::app_data_dir;
 use crate::win::d3d::LogicalRegion;
-use crate::win::encoder::{ContainerMode, QualityPreset};
+use crate::win::encoder::{compute_output_dimensions, ContainerMode, QualityPreset};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceConfig {
@@ -65,10 +65,31 @@ impl Default for HotkeyConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomQualityConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_mbps: u32,
+}
+
+impl Default for CustomQualityConfig {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            bitrate_mbps: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub version: u32,
     pub output_dir: String,
-    pub preset: String, // "light" | "balanced" | "high"
+    pub preset: String, // "light" | "balanced" | "high" | "custom"
+    #[serde(default)]
+    pub custom_quality: CustomQualityConfig,
     pub show_cursor: bool,
     pub countdown_sec: u32, // 0 | 3
     pub close_to_tray: bool,
@@ -84,6 +105,7 @@ impl Default for AppConfig {
             version: 1,
             output_dir: String::new(),
             preset: "balanced".to_string(),
+            custom_quality: CustomQualityConfig::default(),
             show_cursor: true,
             countdown_sec: 3,
             close_to_tray: false,
@@ -143,5 +165,25 @@ pub fn container_enum(cfg: &AppConfig) -> ContainerMode {
     match cfg.container_mode.to_ascii_lowercase().as_str() {
         "mp4" => ContainerMode::Mp4,
         _ => ContainerMode::Fmp4,
+    }
+}
+
+/// Resolves `(out_w, out_h, fps, bitrate_bps)` respecting aspect ratio and no-upscale rules.
+pub fn resolve_video_params(cfg: &AppConfig, src_w: u32, src_h: u32) -> (u32, u32, u32, u32) {
+    if cfg.preset.eq_ignore_ascii_case("custom") {
+        let max_w = cfg.custom_quality.width.clamp(320, 3840) as f64;
+        let max_h = cfg.custom_quality.height.clamp(240, 2160) as f64;
+        let sw = src_w.max(2) as f64;
+        let sh = src_h.max(2) as f64;
+        let scale = (max_w / sw).min(max_h / sh).min(1.0);
+        let out_w = ((sw * scale).floor() as u32 & !1).max(2);
+        let out_h = ((sh * scale).floor() as u32 & !1).max(2);
+        let fps = cfg.custom_quality.fps.clamp(15, 60);
+        let bitrate = cfg.custom_quality.bitrate_mbps.clamp(2, 30) * 1_000_000;
+        (out_w, out_h, fps, bitrate)
+    } else {
+        let preset = preset_enum(cfg);
+        let (out_w, out_h) = compute_output_dimensions(src_w, src_h, preset);
+        (out_w, out_h, preset.fps(), preset.bitrate())
     }
 }

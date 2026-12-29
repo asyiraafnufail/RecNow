@@ -8,17 +8,13 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::config::{
-    container_enum, generate_output_file, preset_enum, AppConfig,
-};
+use crate::config::{container_enum, generate_output_file, resolve_video_params, AppConfig};
 use crate::state::{AppState, FinishedInfo, RecorderPhase, RecordingControl};
 use crate::win::audio::{AudioCaptureEngine, AudioLevels, BLOCK_FRAMES_20MS, TARGET_SAMPLE_RATE};
 use crate::win::capture::{CaptureTarget, WgcCapture};
 use crate::win::com::{ComMtaGuard, WinRtMtaGuard};
 use crate::win::d3d::{compute_physical_crop, BgraToNv12Processor, CropRect, D3dContext};
-use crate::win::encoder::{
-    compute_output_dimensions, EncoderBackend, EncoderConfig, MasterClock, MfVideoEncoder,
-};
+use crate::win::encoder::{EncoderBackend, EncoderConfig, MasterClock, MfVideoEncoder};
 use crate::win::enumerate::list_monitors;
 use crate::win::window_ext::{apply_dark_titlebar, exclude_from_capture};
 
@@ -233,9 +229,7 @@ fn run_recording_worker(
         let mut capture = WgcCapture::new_with_crop(&d3d, target, crop, cfg.show_cursor)
             .map_err(|e| format!("Capture init failed: {e}"))?;
         let (src_w, src_h) = capture.size();
-        let preset = preset_enum(&cfg);
-        let (out_w, out_h) = compute_output_dimensions(src_w, src_h, preset);
-        let fps = preset.fps();
+        let (out_w, out_h, fps, bitrate) = resolve_video_params(&cfg, src_w, src_h);
         let container_mode = container_enum(&cfg);
         let enable_audio = cfg.audio.system_enabled || cfg.audio.mic_enabled;
         let out_path = generate_output_file(&cfg);
@@ -247,7 +241,7 @@ fn run_recording_worker(
                 width: out_w,
                 height: out_h,
                 fps,
-                bitrate: preset.bitrate(),
+                bitrate,
                 container_mode,
                 allow_hardware: true,
                 enable_audio,
@@ -305,6 +299,9 @@ fn run_recording_worker(
         let mut video_frames: u64 = 0;
         let mut audio_blocks: u64 = 0;
         let mut warned_disconnect = false;
+        let mut last_converted_frame_count: u64 = 0;
+        let mut last_nv12_idx: usize = 0;
+        let mut has_converted_frame = false;
 
         while !stop_flag.load(Ordering::Relaxed) && !capture.is_closed() {
             let want_pause = pause_flag.load(Ordering::Relaxed);
@@ -334,16 +331,26 @@ fn run_recording_worker(
 
             let now = Instant::now();
             if now >= next_video {
-                if let Some((bgra, fw, fh, _)) = capture.latest_frame() {
-                    if vp.in_size != (fw, fh) {
-                        vp = BgraToNv12Processor::new(&d3d, fw, fh, out_w, out_h)
-                            .map_err(|e| format!("VP resize failed: {e}"))?;
+                if let Some((bgra, fw, fh, frame_count)) = capture.latest_frame() {
+                    // Skip GPU BGRA->NV12 conversion when screen content has not changed.
+                    if !has_converted_frame || frame_count != last_converted_frame_count {
+                        if vp.in_size != (fw, fh) {
+                            vp = BgraToNv12Processor::new(&d3d, fw, fh, out_w, out_h)
+                                .map_err(|e| format!("VP resize failed: {e}"))?;
+                        }
+                        last_nv12_idx = (video_frames as usize) % nv12_ring.len();
+                        vp.convert(&bgra, &nv12_ring[last_nv12_idx])
+                            .map_err(|e| format!("VP convert failed: {e}"))?;
+                        last_converted_frame_count = frame_count;
+                        has_converted_frame = true;
                     }
-                    let nv12 = &nv12_ring[(video_frames as usize) % nv12_ring.len()];
-                    vp.convert(&bgra, nv12)
-                        .map_err(|e| format!("VP convert failed: {e}"))?;
                     encoder
-                        .write_nv12_texture(&d3d, nv12, clock.pts_100ns(), video_dur_100ns)
+                        .write_nv12_texture(
+                            &d3d,
+                            &nv12_ring[last_nv12_idx],
+                            clock.pts_100ns(),
+                            video_dur_100ns,
+                        )
                         .map_err(|e| format!("Video write failed: {e}"))?;
                     video_frames += 1;
                 }
@@ -390,10 +397,14 @@ fn run_recording_worker(
                 let elapsed_ms = clock.elapsed_active().as_millis() as u64;
                 state.elapsed_ms.store(elapsed_ms, Ordering::Relaxed);
                 emit_status(&app);
-                next_emit = now + Duration::from_millis(100);
+                next_emit = now + Duration::from_millis(250);
             }
 
-            thread::sleep(Duration::from_millis(2));
+            let next_wake = next_video.min(next_audio).min(next_emit);
+            let now_after = Instant::now();
+            if next_wake > now_after {
+                thread::sleep((next_wake - now_after).min(Duration::from_millis(10)));
+            }
         }
 
         // 3) Finalizing phase

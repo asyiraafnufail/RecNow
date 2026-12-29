@@ -39,8 +39,15 @@ export interface LogicalRegion {
 }
 
 export type CaptureMode = "screen" | "window" | "region";
-export type PresetId = "light" | "balanced" | "high";
+export type PresetId = "light" | "balanced" | "high" | "custom";
 export type ContainerId = "fmp4" | "mp4";
+
+export interface CustomQualityConfig {
+  width: number;
+  height: number;
+  fps: number;
+  bitrate_mbps: number;
+}
 
 export interface SourceConfig {
   mode: CaptureMode;
@@ -66,6 +73,7 @@ export interface AppConfig {
   version: number;
   output_dir: string;
   preset: PresetId;
+  custom_quality: CustomQualityConfig;
   show_cursor: boolean;
   countdown_sec: number;
   close_to_tray: boolean;
