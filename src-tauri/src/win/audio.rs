@@ -8,7 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use windows::core::{GUID, HSTRING, PCWSTR, Result};
+use windows::core::{Result, GUID, HSTRING, PCWSTR};
 use windows::Win32::Media::Audio::{
     eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
     MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
@@ -49,8 +49,10 @@ pub struct AtomicMeter {
 
 impl AtomicMeter {
     pub fn set(&self, rms: f32, peak: f32) {
-        self.rms.store(rms.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-        self.peak.store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.rms
+            .store(rms.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.peak
+            .store(peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
     pub fn get(&self) -> (f32, f32) {
@@ -395,7 +397,13 @@ fn capture_thread_main(
 
             let silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0;
             unsafe {
-                decode_packet_to_stereo(data_ptr, num_frames as usize, fmt, silent, &mut raw_stereo);
+                decode_packet_to_stereo(
+                    data_ptr,
+                    num_frames as usize,
+                    fmt,
+                    silent,
+                    &mut raw_stereo,
+                );
                 let _ = capture_client.ReleaseBuffer(num_frames);
             }
 
@@ -442,11 +450,7 @@ pub struct AudioCaptureEngine {
 }
 
 impl AudioCaptureEngine {
-    pub fn start(
-        system_enabled: bool,
-        mic_enabled: bool,
-        mic_device_id: Option<String>,
-    ) -> Self {
+    pub fn start(system_enabled: bool, mic_enabled: bool, mic_device_id: Option<String>) -> Self {
         let system_ring = Arc::new(Mutex::new(StereoRingBuffer::new(RING_CAPACITY_FRAMES)));
         let mic_ring = Arc::new(Mutex::new(StereoRingBuffer::new(RING_CAPACITY_FRAMES)));
         let system_meter = Arc::new(AtomicMeter::default());
