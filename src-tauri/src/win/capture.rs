@@ -12,6 +12,7 @@ use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
@@ -40,6 +41,7 @@ struct LatestFrame {
 }
 
 pub struct WgcCapture {
+    target: CaptureTarget,
     item: GraphicsCaptureItem,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -251,6 +253,7 @@ impl WgcCapture {
         }))?;
 
         Ok(Self {
+            target,
             item,
             pool,
             session,
@@ -278,7 +281,15 @@ impl WgcCapture {
     }
 
     pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
+        if self.closed.load(Ordering::SeqCst) {
+            return true;
+        }
+        if let CaptureTarget::Window(hwnd) = self.target {
+            if !unsafe { IsWindow(HWND(hwnd as *mut core::ffi::c_void)).as_bool() } {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn size(&self) -> (u32, u32) {
