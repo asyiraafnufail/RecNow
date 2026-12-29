@@ -36,3 +36,6 @@ AGENT_PLAN.md
 .cursor/
 .codex/
 .windsurf/
+
+# Local release artifacts
+release/
