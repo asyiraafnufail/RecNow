@@ -268,7 +268,7 @@ function MainWindow() {
         </div>
 
         {/* 2. Source Selector Row */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           {config.source.mode === "screen" && (
             <select
               aria-label="Select monitor"
@@ -279,7 +279,7 @@ function MainWindow() {
                   source: { ...config.source, monitor_id: e.target.value || null },
                 })
               }
-              className="flex-1 h-8 px-2.5 rounded-[6px] text-[12px] truncate"
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-[6px] text-[12px] truncate"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 border: "1px solid var(--border)",
@@ -308,7 +308,7 @@ function MainWindow() {
                   },
                 })
               }
-              className="flex-1 h-8 px-2.5 rounded-[6px] text-[12px] truncate"
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-[6px] text-[12px] truncate"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 border: "1px solid var(--border)",
