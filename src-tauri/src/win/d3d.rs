@@ -232,10 +232,10 @@ impl BgraToNv12Processor {
         };
 
         // Full-range RGB (BT.709) input -> studio-range YCbCr (BT.709) output.
-        let mut in_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE::default();
-        in_cs._bitfield = 0; // Usage=0 (playback), RGB_Range=0 (full 0..255), YCbCr_Matrix=0 (BT.601 ignored for RGB)
-        let mut out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE::default();
-        out_cs._bitfield = 0b0000_0100; // YCbCr_Matrix=1 (BT.709), Nominal_Range=16..235
+        let in_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE { _bitfield: 0 }; // Usage=0 (playback), RGB_Range=0 (full 0..255), YCbCr_Matrix=0 (BT.601 ignored for RGB)
+        let out_cs = D3D11_VIDEO_PROCESSOR_COLOR_SPACE {
+            _bitfield: 0b0000_0100, // YCbCr_Matrix=1 (BT.709), Nominal_Range=16..235
+        };
 
         unsafe {
             video_context.VideoProcessorSetStreamFrameFormat(

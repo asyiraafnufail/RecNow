@@ -60,7 +60,6 @@ fn milestone3_resampler_and_mixer_units() {
 #[test]
 fn milestone3_av_record_with_pause() {
     use std::path::PathBuf;
-    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use recnow_lib::win::audio::{AudioCaptureEngine, BLOCK_FRAMES_20MS, TARGET_SAMPLE_RATE};
@@ -100,7 +99,7 @@ fn milestone3_av_record_with_pause() {
         .join("RecNow")
         .join("milestone3_av_test.mp4");
 
-    let encoder = MfVideoEncoder::new(
+    let mut encoder = MfVideoEncoder::new(
         &d3d,
         &EncoderConfig {
             output_path: out_path.clone(),
@@ -117,7 +116,6 @@ fn milestone3_av_record_with_pause() {
 
     let backend = encoder.backend;
     let container = encoder.container;
-    let encoder = Arc::new(Mutex::new(encoder));
 
     let mut nv12_ring = Vec::with_capacity(4);
     for _ in 0..4 {
@@ -133,7 +131,7 @@ fn milestone3_av_record_with_pause() {
     }
 
     let mut audio = AudioCaptureEngine::start(true, true, None);
-    let clock = Arc::new(Mutex::new(MasterClock::new()));
+    let mut clock = MasterClock::new();
 
     // Target: 8s active recording with a 2s pause at t=3s.
     let target_active = Duration::from_secs(8);
@@ -149,7 +147,7 @@ fn milestone3_av_record_with_pause() {
     let mut did_pause = false;
 
     loop {
-        let elapsed_active = clock.lock().unwrap().elapsed_active();
+        let elapsed_active = clock.elapsed_active();
         if elapsed_active >= target_active {
             break;
         }
@@ -158,10 +156,10 @@ fn milestone3_av_record_with_pause() {
         if !did_pause && elapsed_active >= Duration::from_secs(3) {
             did_pause = true;
             println!("  [pause] pausing for 2.0s at active={:.2}s", elapsed_active.as_secs_f64());
-            clock.lock().unwrap().pause();
+            clock.pause();
             std::thread::sleep(Duration::from_secs(2));
             audio.drain_buffers();
-            clock.lock().unwrap().resume();
+            clock.resume();
             let now = Instant::now();
             next_video = now;
             next_audio = now;
@@ -177,10 +175,8 @@ fn milestone3_av_record_with_pause() {
                 }
                 let nv12_tex = &nv12_ring[(video_frames as usize) % nv12_ring.len()];
                 vp.convert(&bgra_tex, nv12_tex).expect("VP convert failed");
-                let pts = clock.lock().unwrap().pts_100ns();
+                let pts = clock.pts_100ns();
                 encoder
-                    .lock()
-                    .unwrap()
                     .write_nv12_texture(&d3d, nv12_tex, pts, video_dur_100ns)
                     .expect("write_nv12_texture failed");
                 video_frames += 1;
@@ -195,7 +191,7 @@ fn milestone3_av_record_with_pause() {
             let pcm = audio.pop_mixed_20ms_i16(1.0, 1.0);
             let pts_100ns = (audio_blocks as i64 * BLOCK_FRAMES_20MS as i64 * 10_000_000)
                 / TARGET_SAMPLE_RATE as i64;
-            let clock_pts = clock.lock().unwrap().pts_100ns();
+            let clock_pts = clock.pts_100ns();
             // Drift resync if > 40 ms behind clock (400_000 * 100ns).
             let effective_pts = if (clock_pts - pts_100ns).abs() > 400_000 {
                 clock_pts
@@ -203,8 +199,6 @@ fn milestone3_av_record_with_pause() {
                 pts_100ns
             };
             encoder
-                .lock()
-                .unwrap()
                 .write_audio_pcm_i16(&pcm, effective_pts, audio_dur_100ns)
                 .expect("write_audio_pcm_i16 failed");
             audio_blocks += 1;
@@ -221,11 +215,6 @@ fn milestone3_av_record_with_pause() {
     audio.stop();
     capture.stop();
 
-    let encoder = Arc::try_unwrap(encoder)
-        .ok()
-        .expect("encoder still shared")
-        .into_inner()
-        .unwrap();
     encoder.finalize().expect("encoder finalize failed");
 
     let video_dur_s = video_frames as f64 / fps as f64;

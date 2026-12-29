@@ -481,6 +481,7 @@ impl MfVideoEncoder {
 
 /// Records a video-only clip from the given WGC target for `duration`.
 /// Duplicates the latest captured frame when the screen is static to keep pacing steady.
+#[allow(clippy::too_many_arguments)]
 pub fn record_video_only(
     d3d: &D3dContext,
     target: CaptureTarget,
