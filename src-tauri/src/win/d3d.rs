@@ -364,15 +364,14 @@ impl BgraToNv12Processor {
             ppFutureSurfacesRight: std::ptr::null_mut(),
         };
 
-        let streams = [stream];
+        let mut streams = [stream];
         let res = unsafe {
             self.video_context
                 .VideoProcessorBlt(&self.processor, &out_view, 0, &streams)
         };
-        // Release the ManuallyDrop reference explicitly to avoid leaking the COM input view.
+        // Release the ManuallyDrop reference in place to avoid leaking the COM input view.
         unsafe {
-            let mut s = streams[0].pInputSurface.clone();
-            std::mem::ManuallyDrop::drop(&mut s);
+            std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
         }
         res
     }
@@ -532,14 +531,13 @@ impl BgraDownscaler {
             ppFutureSurfacesRight: std::ptr::null_mut(),
         };
 
-        let streams = [stream];
+        let mut streams = [stream];
         let blit_res = unsafe {
             self.video_context
                 .VideoProcessorBlt(&self.processor, &out_view, 0, &streams)
         };
         unsafe {
-            let mut s = streams[0].pInputSurface.clone();
-            std::mem::ManuallyDrop::drop(&mut s);
+            std::mem::ManuallyDrop::drop(&mut streams[0].pInputSurface);
         }
         blit_res?;
 

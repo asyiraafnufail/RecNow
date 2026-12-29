@@ -50,8 +50,16 @@ pub fn save_config(
     new_config: AppConfig,
 ) -> Result<(), String> {
     config::save_config(&new_config)?;
-    *state.config.lock().unwrap_or_else(|p| p.into_inner()) = new_config.clone();
-    recorder::register_hotkeys(&app, &new_config);
+    let hotkeys_changed = {
+        let mut guard = state.config.lock().unwrap_or_else(|p| p.into_inner());
+        let changed = guard.hotkeys.toggle_record != new_config.hotkeys.toggle_record
+            || guard.hotkeys.toggle_pause != new_config.hotkeys.toggle_pause;
+        *guard = new_config.clone();
+        changed
+    };
+    if hotkeys_changed {
+        recorder::register_hotkeys(&app, &new_config);
+    }
     Ok(())
 }
 
@@ -209,6 +217,14 @@ pub fn reveal_file(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn delete_file(path: String) -> Result<(), String> {
     let p = Path::new(&path);
+    let is_mp4 = p
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("mp4"))
+        .unwrap_or(false);
+    if !is_mp4 {
+        return Err("Only .mp4 recording files can be deleted.".to_string());
+    }
     if p.exists() {
         std::fs::remove_file(p).map_err(|e| e.to_string())?;
     }

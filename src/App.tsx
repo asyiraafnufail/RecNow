@@ -84,20 +84,19 @@ function MainWindow() {
   const isIdle = phase === "idle";
   const isFinished = phase === "finished" && Boolean(status?.finished);
 
+  const hasConfig = config !== null;
+  const sysEnabled = config?.audio.system_enabled ?? false;
+  const micEnabled = config?.audio.mic_enabled ?? false;
+  const micDeviceId = config?.audio.mic_device_id ?? null;
+
   useEffect(() => {
-    if (!config) return;
-    if (isIdle && (config.audio.system_enabled || config.audio.mic_enabled)) {
+    if (!hasConfig) return;
+    if (isIdle && (sysEnabled || micEnabled)) {
       void startAudioMonitor();
     } else {
       void stopAudioMonitor();
     }
-  }, [
-    config,
-    isIdle,
-    config?.audio.system_enabled,
-    config?.audio.mic_enabled,
-    config?.audio.mic_device_id,
-  ]);
+  }, [hasConfig, isIdle, sysEnabled, micEnabled, micDeviceId]);
 
   const updateConfig = useCallback((next: AppConfig) => {
     setConfig(next);
