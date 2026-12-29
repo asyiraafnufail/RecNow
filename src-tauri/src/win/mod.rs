@@ -1,5 +1,6 @@
 //! Native Windows API modules.
 
+pub mod audio;
 pub mod capture;
 pub mod com;
 pub mod d3d;

@@ -10,15 +10,17 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 use windows::Win32::Media::MediaFoundation::{
-    IMF2DBuffer, IMFAttributes, IMFMediaType, IMFSinkWriter, MFCreateAttributes,
-    MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFCreateSinkWriterFromURL, MFMediaType_Video, MFShutdown, MFStartup,
-    MFTranscodeContainerType_FMPEG4, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET, MF_MT_AVG_BITRATE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-    MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS,
-    MF_SINK_WRITER_D3D_MANAGER, MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE,
-    MF_VERSION,
+    IMF2DBuffer, IMFAttributes, IMFMediaType, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
+    MFCreateAttributes, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Audio, MFMediaType_Video, MFShutdown,
+    MFStartup, MFTranscodeContainerType_FMPEG4, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
+    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_NOSOCKET,
+    MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, MF_MT_AAC_PAYLOAD_TYPE,
+    MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT,
+    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE,
+    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
+    MF_MT_SUBTYPE, MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
+    MF_SINK_WRITER_DISABLE_THROTTLING, MF_TRANSCODE_CONTAINERTYPE, MF_VERSION,
 };
 
 use super::capture::{CaptureTarget, WgcCapture};
@@ -78,6 +80,7 @@ pub struct EncoderConfig {
     pub bitrate: u32,
     pub container_mode: ContainerMode,
     pub allow_hardware: bool,
+    pub enable_audio: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +189,7 @@ impl Drop for MfGuard {
 pub struct MfVideoEncoder {
     writer: IMFSinkWriter,
     video_stream_index: u32,
+    audio_stream_index: Option<u32>,
     pub backend: EncoderBackend,
     pub container: ContainerMode,
     pub width: u32,
@@ -199,7 +203,7 @@ fn try_create_writer(
     config: &EncoderConfig,
     backend: EncoderBackend,
     container: ContainerMode,
-) -> Result<(IMFSinkWriter, u32)> {
+) -> Result<(IMFSinkWriter, u32, Option<u32>)> {
     let width = (config.width & !1).max(2);
     let height = (config.height & !1).max(2);
     let fps = config.fps.max(1);
@@ -258,10 +262,43 @@ fn try_create_writer(
     }
     unsafe {
         writer.SetInputMediaType(video_stream_index, &input_type, None)?;
+    }
+
+    let audio_stream_index = if config.enable_audio {
+        let aac_out: IMFMediaType = unsafe { MFCreateMediaType()? };
+        unsafe {
+            aac_out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            aac_out.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
+            aac_out.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            aac_out.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
+            aac_out.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+            aac_out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?; // 192 kbps
+            aac_out.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+            aac_out.SetUINT32(&MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29)?;
+        }
+        let a_idx = unsafe { writer.AddStream(&aac_out)? };
+
+        let pcm_in: IMFMediaType = unsafe { MFCreateMediaType()? };
+        unsafe {
+            pcm_in.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            pcm_in.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
+            pcm_in.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+            pcm_in.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000)?;
+            pcm_in.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
+            pcm_in.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
+            pcm_in.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 192_000)?;
+            writer.SetInputMediaType(a_idx, &pcm_in, None)?;
+        }
+        Some(a_idx)
+    } else {
+        None
+    };
+
+    unsafe {
         writer.BeginWriting()?;
     }
 
-    Ok((writer, video_stream_index))
+    Ok((writer, video_stream_index, audio_stream_index))
 }
 
 impl MfVideoEncoder {
@@ -285,10 +322,11 @@ impl MfVideoEncoder {
         let mut last_err = None;
         for (backend, container) in attempts {
             match try_create_writer(d3d, config, backend, container) {
-                Ok((writer, video_stream_index)) => {
+                Ok((writer, video_stream_index, audio_stream_index)) => {
                     return Ok(Self {
                         writer,
                         video_stream_index,
+                        audio_stream_index,
                         backend,
                         container,
                         width,
@@ -408,6 +446,34 @@ impl MfVideoEncoder {
         Ok(())
     }
 
+    pub fn write_audio_pcm_i16(
+        &mut self,
+        pcm_i16: &[i16],
+        pts_100ns: i64,
+        duration_100ns: i64,
+    ) -> Result<()> {
+        let Some(audio_idx) = self.audio_stream_index else {
+            return Ok(());
+        };
+        let byte_len = std::mem::size_of_val(pcm_i16);
+        let buf = unsafe { MFCreateMemoryBuffer(byte_len as u32)? };
+        let mut dst_ptr = std::ptr::null_mut();
+        unsafe {
+            buf.Lock(&mut dst_ptr, None, None)?;
+            std::ptr::copy_nonoverlapping(pcm_i16.as_ptr() as *const u8, dst_ptr, byte_len);
+            let _ = buf.Unlock();
+            buf.SetCurrentLength(byte_len as u32)?;
+        }
+        let sample = unsafe { MFCreateSample()? };
+        unsafe {
+            sample.AddBuffer(&buf)?;
+            sample.SetSampleTime(pts_100ns)?;
+            sample.SetSampleDuration(duration_100ns)?;
+            self.writer.WriteSample(audio_idx, &sample)?;
+        }
+        Ok(())
+    }
+
     pub fn finalize(self) -> Result<()> {
         unsafe { self.writer.Finalize() }
     }
@@ -439,6 +505,7 @@ pub fn record_video_only(
         bitrate,
         container_mode,
         allow_hardware,
+        enable_audio: false,
     };
 
     let mut encoder = MfVideoEncoder::new(d3d, &config)?;
